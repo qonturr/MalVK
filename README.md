@@ -1,31 +1,33 @@
 <p align="center"><img src="assets/MalVK.png" width="460" alt="MalVK"></p>
 
+**English** · [Русский](README.ru.md)
+
 # MalVK
 
-Экспериментальный Vulkan-драйвер для Android-устройств с GPU Mali. Проект исследует плавность и стабильность запуска ПК-игр в GameHub без root и разблокировки загрузчика. В основе лежат Mesa PanVK и адаптация PanVK для Android с ядром Mali Kbase от zenithblue-oss.
+MalVK is an experimental Vulkan driver for Android devices with Mali GPUs. It aims to improve frame pacing and stability when running PC games in GameHub without root access or an unlocked bootloader. It builds on [Mesa PanVK](https://docs.mesa3d.org/drivers/panfrost.html) and [zenithblue-oss’s Android port for Mali Kbase](https://github.com/zenithblue-oss/panvk-kbase-android).
 
-**Стабильного выпуска пока нет.** Во время теста 0.7 произошла перезагрузка телефона из-за ошибки ядра. Сборка снята с тестирования. Для 0.7.1 проведены только проверки на ПК. Причина первичной ошибки GPU пока не установлена.
+**No stable release is available yet.** Testing of 0.7 stopped after a kernel panic rebooted the phone. The cause of the initial GPU fault remains unconfirmed. Version 0.7.1 Stability M1 has passed offline checks on a PC. Testing on the phone is still pending.
 
-## Проверенная конфигурация
+## Test device
 
-| Компонент | Версия |
+| Component | Configuration |
 | --- | --- |
-| Телефон | OnePlus Nord CE5, 8 ГБ |
-| Процессор и графика | Dimensity 8350 Apex, Mali-G615 |
-| Система | OxygenOS 16.0.5 |
+| Phone | OnePlus Nord CE5, 8 GB RAM |
+| SoC and GPU | Dimensity 8350 Apex, Mali-G615 |
+| OS | OxygenOS 16.0.5 |
 | GameHub | 7.0.1 Beta |
 
-## Результаты ранних тестов
+## Early results
 
-Content Warning, главное меню, 1280×720, генерация кадров отключена. Для каждой сборки выполнен один замер длительностью около 35 секунд по SurfaceFlinger.
+We measured the Content Warning main menu at 1280×720 with frame generation off. Each build had one run of about 35 seconds using Android SurfaceFlinger timestamps.
 
-| Сборка | Средний FPS | 1% low |
+| Build | Average FPS | 1% low |
 | --- | ---: | ---: |
-| 0.5.1 | 24,83 | 11,48 |
-| 0.6 | 24,62 | 13,16 |
+| 0.5.1 | 24.83 | 11.48 |
+| 0.6 | 24.62 | 13.16 |
 
-Эти результаты относятся только к меню. Для оценки стабильности в игре нужны повторные длительные проверки.
+These numbers cover the menu only. Assessing stability during gameplay requires longer, repeated runs.
 
-## Выпуски и обратная связь
+## Releases and feedback
 
-Подтверждённые сборки и контрольные суммы будут доступны в [Releases](https://github.com/qonturr/MalVK/releases). В [Issues](https://github.com/qonturr/MalVK/issues) указывайте модель устройства, версии системы, GameHub и драйвера, игру и симптомы. Если телефон перезагрузился, прекратите тест. Не прикладывайте полные отчёты Android, данные учётных записей или ключи.
+Verified builds and checksums will appear in [Releases](https://github.com/qonturr/MalVK/releases). When filing an [issue](https://github.com/qonturr/MalVK/issues), include your device model, OS, GameHub version, driver version, game and symptoms. Stop testing if the device reboots. Keep full Android bug reports, account details and keys private.
