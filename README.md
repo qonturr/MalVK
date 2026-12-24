@@ -8,6 +8,8 @@ MalVK is an experimental Vulkan driver for Android devices with Mali GPUs. It ai
 
 **No stable release is available yet.** Testing of 0.7 stopped after a kernel panic rebooted the phone. The cause of the initial GPU fault remains unconfirmed. Version 0.7.1 Stability M1 has passed offline checks on a PC. Testing on the phone is still pending.
 
+[Historical pre-releases](archive/README.md) include 0.5, 0.5.1 and 0.6. They share code with 0.7 and may also carry a reboot risk.
+
 ## Test device
 
 | Component | Configuration |

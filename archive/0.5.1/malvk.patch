@@ -1,0 +1,267 @@
+diff --git a/src/panfrost/vulkan/malvk_counters.h b/src/panfrost/vulkan/malvk_counters.h
+new file mode 100644
+index 0000000..5336a2c
+--- /dev/null
++++ b/src/panfrost/vulkan/malvk_counters.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: MIT
++ * Process-wide totals. WSI and Android can overlap, do not add them. */
++#include <time.h>
++static simple_mtx_t mv_lock = SIMPLE_MTX_INITIALIZER;
++enum mv_path { MV_NATIVE, MV_ZERO, MV_COMMON, MV_WSI, MV_ERROR };
++static void
++mv_event(enum mv_path path, VkResult result, unsigned images)
++{
++   static uint64_t totals[5], last;
++   static unsigned long long queued;
++   struct timespec ts;
++   simple_mtx_lock(&mv_lock);
++   clock_gettime(CLOCK_MONOTONIC, &ts);
++   const uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
++   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
++      path = MV_ERROR;
++   ++totals[path];
++   if (path == MV_WSI)
++      queued += images;
++   if (!last || now - last >= 1000000000ull) {
++      last = now;
++      mesa_logi("MalVK 0.5.1 ns=%llu native=%llu zero=%llu common=%llu wsi=%llu images=%llu errors=%llu",
++                (unsigned long long)now, (unsigned long long)totals[0],
++                (unsigned long long)totals[1], (unsigned long long)totals[2],
++                (unsigned long long)totals[3], queued, (unsigned long long)totals[4]);
++   }
++   simple_mtx_unlock(&mv_lock);
++}
+diff --git a/src/panfrost/vulkan/malvk_release.h b/src/panfrost/vulkan/malvk_release.h
+new file mode 100644
+index 0000000..30ae838
+--- /dev/null
++++ b/src/panfrost/vulkan/malvk_release.h
+@@ -0,0 +1,109 @@
++/* SPDX-License-Identifier: MIT
++ * MalVK 0.5.1. Android consumes ownership of a sync_file from an exportable
++ * VkFence. Keep a second descriptor until that slot can safely be reused.
++ */
++#include "vk_queue.h"
++#include "panvk_priv_bo.h"
++#include <poll.h>
++#include <fcntl.h>
++#include <errno.h>
++#include <unistd.h>
++
++static VkResult
++malvk_release_impl(VkQueue handle, uint32_t count, const VkSemaphore *sems,
++              VkImage image, int *out, enum mv_path *path)
++{
++   VK_FROM_HANDLE(vk_queue, q, handle);
++   struct vk_device *device = q->base.device;
++   VkDevice d = vk_device_to_handle(device);
++   const struct vk_device_dispatch_table *v = &device->dispatch_table;
++   if (!count || count > 16 || !out || !v->GetFenceFdKHR)
++      return vk_common_QueueSignalReleaseImageANDROID(handle, count, sems, image, out);
++
++   *path = MV_NATIVE;
++   unsigned idx = q->malvk_frame % ARRAY_SIZE(q->malvk_slots);
++   struct malvk_slot *slot = &q->malvk_slots[idx];
++   VkResult r;
++   if (slot->pending_plus_one) {
++      struct pollfd p = { .fd = slot->pending_plus_one - 1, .events = POLLIN };
++      int ret;
++      do { ret = poll(&p, 1, 100); } while (ret < 0 && errno == EINTR);
++      if (ret != 1 || !(p.revents & POLLIN)) {
++         r = v->QueueWaitIdle(handle);
++         if (r != VK_SUCCESS) return r;
++      }
++      close(p.fd);
++      slot->pending_plus_one = 0;
++   }
++   if (!slot->fence) {
++      const VkExportFenceCreateInfo ex = {
++         .sType = VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO,
++         .handleTypes = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
++      };
++      const VkFenceCreateInfo fc = {
++         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .pNext = &ex,
++      };
++      VkFence tmp;
++      r = v->CreateFence(d, &fc, NULL, &tmp);
++      if (r != VK_SUCCESS) return r;
++      slot->fence = tmp;
++   }
++   VkSemaphoreSubmitInfo waits[16];
++   for (unsigned j = 0; j < count; ++j)
++      waits[j] = (VkSemaphoreSubmitInfo) {
++         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
++         .semaphore = sems[j], .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++      };
++   const VkSubmitInfo2 submit = {
++      .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
++      .waitSemaphoreInfoCount = count, .pWaitSemaphoreInfos = waits,
++   };
++   r = v->QueueSubmit2(handle, 1, &submit, slot->fence);
++   if (r != VK_SUCCESS) return r;
++
++   const VkFenceGetFdInfoKHR fi = {
++      .sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,
++      .fence = slot->fence, .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
++   };
++   int fd = -1;
++   r = v->GetFenceFdKHR(d, &fi, &fd);
++   bool exported = r == VK_SUCCESS;
++   if (!exported) {
++      /* Binary semaphore already consumed. Do not retry the submission. */
++      if (!q->malvk_fallbacks++) mesa_logw("MalVK export failed %d", r);
++      r = v->WaitForFences(d, 1, &slot->fence, VK_TRUE, UINT64_MAX);
++      if (r == VK_SUCCESS) r = v->ResetFences(d, 1, &slot->fence);
++      if (r != VK_SUCCESS) return r;
++      fd = -1;
++   } else if (fd >= 0) {
++      int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
++      if (copy < 0) {
++         r = v->QueueWaitIdle(handle);
++         if (r != VK_SUCCESS) { close(fd); return r; }
++      } else {
++         slot->pending_plus_one = copy + 1;
++      }
++   }
++   *out = fd;
++   if (!(q->malvk_frame++ % 300)) {
++#define MV_READ(x) ((unsigned long long)p_atomic_read_relaxed(&panvk_mem_stats.x))
++      mesa_logi("MalVK BC created=%llu,%llu,%llu,%llu,%llu rawKiB=%llu spills=%llu remats=%llu",
++                MV_READ(malvk_bc_created[0]), MV_READ(malvk_bc_created[1]),
++                MV_READ(malvk_bc_created[2]), MV_READ(malvk_bc_created[3]),
++                MV_READ(malvk_bc_created[4]), MV_READ(bytes[PANVK_MEM_BC_RAW]) / 1024,
++                MV_READ(bc_spills), MV_READ(bc_remats));
++#undef MV_READ
++      mesa_logi("MalVK 0.5.1 native frame=%u fallbacks=%u", q->malvk_frame,
++                q->malvk_fallbacks);
++   }
++   return VK_SUCCESS;
++}
++static VkResult
++malvk_release(VkQueue handle, uint32_t count, const VkSemaphore *sems,
++              VkImage image, int *out)
++{
++   enum mv_path path = count ? MV_COMMON : MV_ZERO;
++   VkResult result = malvk_release_impl(handle, count, sems, image, out, &path);
++   mv_event(path, result, 0);
++   return result;
++}
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index 305a11b..b2199de 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1281,6 +1281,8 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+       }
+    }
+ 
++   if (image->bc_emul && image->bc_lowmem < 5)
++      p_atomic_inc(&panvk_mem_stats.malvk_bc_created[image->bc_lowmem]);
+    *pImage = panvk_image_to_handle(image);
+    return VK_SUCCESS;
+ 
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.h b/src/panfrost/vulkan/panvk_priv_bo.h
+index 5d09a24..b391d3d 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.h
++++ b/src/panfrost/vulkan/panvk_priv_bo.h
+@@ -43,6 +43,7 @@ struct panvk_mem_stats {
+    uint64_t heap_ctx_live, heap_ctx_peak, heap_init_B, heap_renewals,
+       heap_term_sync, heap_term_queued_max;
+    /* BC raw store events (panvk_image.c, panvk_vX_cmd_meta.c). */
++   uint64_t malvk_bc_created[5];
+    uint64_t bc_spills, bc_remats, bc_pins, bc_lazy_skips, bc_stale_marks,
+       bc_stale_reads;
+    /* Command pool auto-trim (panvk_cmd_pool.c): BOs and bytes freed. */
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index f7ff544..4e5ab8f 100644
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -1050,14 +1050,16 @@ panvk_fps_log_atexit(void)
+    panvk_fps_log_summary("exit", true);
+ }
+ 
++#include "malvk_counters.h"
+ VKAPI_ATTR VkResult VKAPI_CALL
+ panvk_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo)
+ {
+-   if (likely(!panvk_fps_enabled()))
+-      return wsi_QueuePresentKHR(queue, pPresentInfo);
+-
+-   const uint64_t now = os_time_get_nano();
++   bool track = panvk_fps_enabled();
++   const uint64_t now = track ? os_time_get_nano() : 0;
+    VkResult result = wsi_QueuePresentKHR(queue, pPresentInfo);
++   mv_event(MV_WSI, result, pPresentInfo->swapchainCount);
++   if (!track)
++      return result;
+ 
+    /* VK_SUCCESS or VK_SUBOPTIMAL_KHR: the image was queued for display. */
+    if (result >= 0)
+@@ -1076,6 +1078,7 @@ panvk_DestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
+ }
+ 
+ #ifdef VK_USE_PLATFORM_ANDROID_KHR
++#include "malvk_release.h"
+ VKAPI_ATTR VkResult VKAPI_CALL
+ panvk_QueueSignalReleaseImageANDROID(VkQueue queue,
+                                      uint32_t waitSemaphoreCount,
+@@ -1083,11 +1086,11 @@ panvk_QueueSignalReleaseImageANDROID(VkQueue queue,
+                                      VkImage image, int *pNativeFenceFd)
+ {
+    if (likely(!panvk_fps_enabled()))
+-      return vk_common_QueueSignalReleaseImageANDROID(
++      return malvk_release(
+          queue, waitSemaphoreCount, pWaitSemaphores, image, pNativeFenceFd);
+ 
+    const uint64_t now = os_time_get_nano();
+-   VkResult result = vk_common_QueueSignalReleaseImageANDROID(
++   VkResult result = malvk_release(
+       queue, waitSemaphoreCount, pWaitSemaphores, image, pNativeFenceFd);
+ 
+    if (result == VK_SUCCESS)
+diff --git a/src/vulkan/runtime/vk_queue.c b/src/vulkan/runtime/vk_queue.c
+index 78439db..8a0ac8c 100644
+--- a/src/vulkan/runtime/vk_queue.c
++++ b/src/vulkan/runtime/vk_queue.c
+@@ -22,6 +22,9 @@
+  */
+ 
+ #include "vk_queue.h"
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++#include <unistd.h>
++#endif
+ 
+ #include "util/perf/cpu_trace.h"
+ #include "util/u_debug.h"
+@@ -1239,6 +1242,15 @@ vk_queue_finish(struct vk_queue *queue)
+    }
+ 
+ #ifdef VK_USE_PLATFORM_ANDROID_KHR
++   for (unsigned i = 0; i < ARRAY_SIZE(queue->malvk_slots); ++i) {
++      struct malvk_slot *slot = &queue->malvk_slots[i];
++      if (slot->pending_plus_one)
++         close(slot->pending_plus_one - 1);
++      if (slot->fence) {
++         struct vk_device *dev = queue->base.device;
++         dev->dispatch_table.DestroyFence(vk_device_to_handle(dev), slot->fence, NULL);
++      }
++   }
+    if (queue->anb_semaphore != VK_NULL_HANDLE) {
+       struct vk_device *device = queue->base.device;
+       device->dispatch_table.DestroySemaphore(vk_device_to_handle(device),
+diff --git a/src/vulkan/runtime/vk_queue.h b/src/vulkan/runtime/vk_queue.h
+index 82b8d14..5e3595f 100644
+--- a/src/vulkan/runtime/vk_queue.h
++++ b/src/vulkan/runtime/vk_queue.h
+@@ -162,6 +162,11 @@ struct vk_queue {
+     * image for implementations requiring such (e.g. for layout transition).
+     */
+    VkSemaphore anb_semaphore;
++   struct malvk_slot {
++      VkFence fence;
++      int pending_plus_one;
++   } malvk_slots[8];
++   unsigned malvk_frame, malvk_fallbacks;
+ #endif
+ 
+    /* VK_KHR_internally_synchronized_queues */

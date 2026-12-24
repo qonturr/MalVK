@@ -1,0 +1,11 @@
+{
+  "status": "archived pre-release",
+  "device": "OnePlus Nord CE5",
+  "checks": [
+    "ZIP CRC and contents",
+    "ELF arm64",
+    "version markers",
+    "patch application to p0175"
+  ],
+  "limits": "No long-term stability validation. No new device tests. Kernel panic observed on a later build. Earlier builds share code with it."
+}
