@@ -1,0 +1,14 @@
+{
+  "mesa": "5a07217f034b3e50d8c7c7794f97a2df1742613b",
+  "patchedMesa": "42fc825fcafde7e8119dc570510a4b49f21cca59",
+  "tree": "4a8e9a8cbb34b9fb91a9ad2040319aceb075b973",
+  "mesaVersion": "26.3.0-devel",
+  "patchLevel": "p0175",
+  "profile": "g615-v11-csf",
+  "ndk": "r28c",
+  "version": "0.9.3 Forge R4",
+  "patchSHA256": "0799b15866d3330d300ac5db6c04ff8fec8aae108135faeaf5727649ae662d4c",
+  "basePatchSHA256": "60b33ba1e1708982645206e36a66e2c1693a7f3181b63f00d35aa70f9581d68e",
+  "librarySHA256": "197ecdd2d491f1a4f88005fd84612390f285f44fbc03bba306435b4fb1118972",
+  "m1LibrarySHA256": "cc6c5fd5b0a9344f3a63f40b77c0163fd204274e70b75908e804b294513b0593"
+}

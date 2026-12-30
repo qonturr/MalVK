@@ -8,10 +8,11 @@ MalVK is an experimental Vulkan driver for Android devices with Mali GPUs. It ai
 
 ## Which build should I use?
 
-**Keep the system driver on your primary phone.** MalVK has no stable release yet. Start with R2 on a spare device. Choose R3 to test asynchronous Android release on the OnePlus Nord CE5 (CPH2719).
+Keep the system driver on your primary device. [R4 M1](releases/0.9.3-forge-r4/README.md) disables Async. R3 has reported GameHub crashes. R2 remains available for comparison.
 
 | Version | Best use | Gameplay FPS | Compatibility checks | Device coverage |
 | --- | --- | --- | --- | --- |
+| [0.9.3 Forge R4](https://github.com/qonturr/MalVK/releases/tag/v0.9.3-forge-r4) | **Choose M1 for GameHub.** Experimental Auto reached the Brick Rigs and Content Warning menus via M1 | Unmeasured | ★★★☆☆ | ★☆☆☆☆ |
 | [0.9.1 Forge R2](https://github.com/qonturr/MalVK/releases/tag/v0.9.1-forge-r2) | **Testing baseline.** Texture warmup, memory trimming and synchronous M1 release | Unmeasured | ★☆☆☆☆ | ★☆☆☆☆ |
 | [0.9.2 Forge R3](https://github.com/qonturr/MalVK/releases/tag/v0.9.2-forge-r3) | **Experimental.** Async Android release on CPH2719 with Mali v11. Other models keep M1 | Unmeasured | ★★☆☆☆ | ★☆☆☆☆ |
 | [0.7.1 Auto4 X11](https://github.com/qonturr/MalVK/releases/tag/v0.7.1-m1-x11) | **Reference build.** Minimal X11 Present 1.0 support. Silksong remains unverified | Unmeasured | ★★☆☆☆ | ★☆☆☆☆ |
